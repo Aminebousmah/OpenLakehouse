@@ -34,7 +34,7 @@ jobs:
       - run: uv sync
       - name: Airflow et Cosmos, dans leur propre venv comme dans l'image
         run: |
-          curl -sSfo "$RUNNER_TEMP/constraints.txt" \
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/constraints.txt" \
             "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-3.12.txt"
           uv venv --python 3.12 "$RUNNER_TEMP/airflow-venv"
           VIRTUAL_ENV="$RUNNER_TEMP/airflow-venv" uv pip install \
