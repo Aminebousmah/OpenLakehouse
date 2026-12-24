@@ -75,7 +75,7 @@ class TestGovernance:
 
         rules = json.loads((ROOT / "governance/roles/trino_rules.json").read_text("utf-8"))
         analyst = [r for r in rules["tables"] if r.get("user") == "analyst"]
-        assert [(r["schema"], r["privileges"]) for r in analyst] == [("gold", ["SELECT"])]
+        assert [(r["schema"], r["privileges"]) for r in analyst] == [("gold|ml", ["SELECT"])]
 
     def test_dbt_models_follow_the_naming_convention(self):
         models = (ROOT / "dbt/models").rglob("*.sql")

@@ -1,0 +1,36 @@
+{
+  "zones": 87,
+  "rows": {
+    "train": 356787,
+    "valid": 29232,
+    "test": 62640
+  },
+  "test_trips": 3419954,
+  "day_ahead": {
+    "trees": 246,
+    "model_weight": 0.5,
+    "wape": {
+      "meme_heure_veille": 0.3083,
+      "meme_heure_semaine_passee": 0.2069,
+      "moyenne_4_semaines": 0.1709,
+      "lightgbm": 0.1644,
+      "retenu": 0.1628
+    },
+    "bias": 0.0108
+  },
+  "hour_ahead": {
+    "trees": 701,
+    "model_weight": 1.0,
+    "wape": {
+      "meme_heure_veille": 0.3083,
+      "meme_heure_semaine_passee": 0.2069,
+      "moyenne_4_semaines": 0.1709,
+      "heure_precedente": 0.2546,
+      "moyenne_4_semaines_corrigee": 0.1612,
+      "lightgbm": 0.1373,
+      "retenu": 0.1373
+    },
+    "bias": -0.0042
+  },
+  "source": "tlc"
+}
