@@ -9,3 +9,7 @@ dbt/logs/
 dbt/dbt_packages/
 .DS_Store
 dbt/.user.yml
+data/
+.terraform/
+*.tfstate*
+*.tfvars

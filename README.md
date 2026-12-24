@@ -10,6 +10,10 @@ Le livrable principal est **l'architecture justifiée** autant que le code. Chaq
 ![dbt](https://img.shields.io/badge/dbt-trino-FF694B?logo=dbt&logoColor=white)
 ![Airflow](https://img.shields.io/badge/Airflow-2.10-017CEE?logo=apacheairflow&logoColor=white)
 ![Superset](https://img.shields.io/badge/Superset-4.1-20A6C9)
+![PyIceberg](https://img.shields.io/badge/PyIceberg-Python-3776AB?logo=python&logoColor=white)
+![LightGBM](https://img.shields.io/badge/LightGBM-pr%C3%A9vision-2E8B57)
+![Claude](https://img.shields.io/badge/Claude-question%20vers%20SQL-D97757?logo=anthropic&logoColor=white)
+![AWS](https://img.shields.io/badge/AWS-Terraform-7B42BC?logo=terraform&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![CI](https://github.com/Aminebousmah/OpenLakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/Aminebousmah/OpenLakehouse/actions/workflows/ci.yml)
 
@@ -23,6 +27,9 @@ flowchart LR
     Q -- "dbt sur Trino" --> D["Gold<br/>fct_trip incrémental + 4 dimensions<br/>Iceberg"]
     D --> E["Trino<br/>SQL interactif"]
     E --> F["Superset"]
+    D -- "LightGBM + PyIceberg" --> M["ML<br/>demande par zone et par heure<br/>Iceberg"]
+    M --> E
+    N["Question en français"] -- "Claude, SQL contrôlé" --> E
     G["Airflow + Cosmos"] -. "orchestre" .-> B & C & Q & D
     H["Catalogue REST Iceberg"] -.- C & D
 ```
@@ -84,10 +91,32 @@ Ce que j'en retiens :
 | Évolution de partition | De `month` à `day` : 3 fichiers restent par mois, 2 nouveaux par jour |
 | Expiration des snapshots | 3 snapshots avant, 1 après |
 
+### Prévoir la demande
+
+Combien de courses de taxi jaune partiront de chaque zone, heure par heure ? Le modèle apprend sur septembre 2023 à mi-mars 2024, se règle sur la fin mars, puis il est jugé sur avril : 87 zones, 3 419 954 courses réelles.
+
+| Erreur pondérée (WAPE), avril 2024 | La veille à minuit | Une heure avant |
+|---|---:|---:|
+| Même heure, la veille | 30,8 % | 30,8 % |
+| Même heure, la semaine passée | 20,7 % | 20,7 % |
+| Moyenne des 4 dernières semaines | 17,1 % | 17,1 % |
+| Cette moyenne, corrigée des 3 dernières heures | sans objet | 16,1 % |
+| **Modèle retenu** | **16,3 %** | **13,7 %** |
+
+Une heure avant, le gain est net. La veille, il est mince : la moyenne sur quatre semaines resterait un choix défendable ([ADR 0012](docs/adr/0012-demand-forecast.md)). Les prévisions sont publiées en table Iceberg avec PyIceberg, sans Spark, et Trino les lit aussitôt ([ADR 0013](docs/adr/0013-pyiceberg.md)).
+
+### Interroger en français
+
+`python -m assistant.ask "Quelles zones ont le plus de départs le vendredi soir ?"` fait écrire la requête par Claude, puis la contrôle avant de l'exécuter : une seule lecture, sur les tables gold, limitée à 1 000 lignes, avec le rôle Trino en lecture seule ([ADR 0014](docs/adr/0014-sql-assistant.md)).
+
+### Et sur AWS ?
+
+`infra/aws` décrit la même architecture en Terraform : S3, Glue, EMR Serverless et Athena, avec des droits IAM calqués sur les rôles Trino et des plafonds de coût. Les tables restent en Iceberg ([ADR 0015](docs/adr/0015-aws.md)).
+
 ### Gouvernance
 
 - **Contrat de données versionné** ([`silver_trips.yaml`](governance/contracts/silver_trips.yaml)) : schéma, contraintes, propriétaire, SLA. Les contrôles SQL en sont générés, pour éviter deux définitions qui divergent.
-- **Rôles Trino**, vérifiés sur le vrai moteur : l'analyste lit gold, et il est refusé sur silver comme en écriture.
+- **Rôles Trino**, vérifiés sur le vrai moteur : l'analyste lit gold et les prévisions, et il est refusé sur silver comme en écriture.
 - **Lignage** via `dbt docs generate`.
 
 ## Le dashboard
@@ -105,6 +134,10 @@ Créé par script via l'API de Superset, à partir de gold. Le relancer ne crée
 | Lint et tests | ruff, tests Python, `dbt parse` sur la cible Trino |
 | dbt sur DuckDB | `dbt build` complet sur un silver synthétique typé depuis le contrat, tests dbt et tests unitaires |
 | Idempotence | un mois rechargé, deux fois de suite, après une correction : ni doublon ni mois voisin touché |
+| Prévision | aucune variable ne voit le futur, un jour republié est remplacé |
+| Assistant | 24 requêtes permises ou refusées par le garde-fou, sans appel au modèle |
+| Services réels | PyIceberg écrit sur MinIO, Trino relit, l'analyste ne peut pas écrire |
+| Terraform | format et validation de `infra/aws` |
 | DAG Airflow | le DAG se charge dans un vrai Airflow, Cosmos rend une tâche par modèle, et le groupe dbt s'exécute sur DuckDB avec le mois du run |
 
 `fct_trip` est incrémental par mois source ([ADR 0009](docs/adr/0009-incremental-fct-trip.md)) : un mois rechargé remplace ses lignes au lieu de les dupliquer. Les mêmes modèles tournent sur Trino en production et sur DuckDB en CI ([ADR 0010](docs/adr/0010-dbt-ci-duckdb.md)). Les tests unitaires dbt couvrent l'incrémental, le calendrier et le référentiel des opérateurs.
@@ -147,6 +180,15 @@ uv run python benchmarks/run.py --scale 4m --runs 7
 uv run python benchmarks/report.py --scale 4m
 ```
 
+Pour la prévision, qui télécharge 8 mois de taxis jaunes et n'a pas besoin de Docker, puis pour l'assistant :
+
+```bash
+uv sync --all-groups
+uv run python -m ml.train --source tlc              # ajouter --publish pour écrire la table Iceberg
+ant auth login                                      # ou ANTHROPIC_API_KEY, CLI : https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+uv run python -m assistant.ask "Quel est le pourboire médian par zone en mars ?"
+```
+
 Le DAG calcule le mois à charger comme la date d'exécution moins 60 jours, soit avril pour l'exemple ci-dessus. La couche gold y est rendue par Cosmos : une tâche par modèle dbt, suivie de ses tests, et le mois du run transmis à `fct_trip` ([ADR 0011](docs/adr/0011-cosmos.md)).
 
 ## Décisions d'architecture
@@ -164,9 +206,16 @@ Le DAG calcule le mois à charger comme la date d'exécution moins 60 jours, soi
 | [0009](docs/adr/0009-incremental-fct-trip.md) | `fct_trip` incrémental en `delete+insert` par mois source |
 | [0010](docs/adr/0010-dbt-ci-duckdb.md) | dbt exécuté en CI sur DuckDB, Trino restant la référence |
 | [0011](docs/adr/0011-cosmos.md) | Cosmos pour rendre le projet dbt en tâches Airflow |
+| [0012](docs/adr/0012-demand-forecast.md) | Un seul LightGBM, deux horizons, comparé à des règles simples |
+| [0013](docs/adr/0013-pyiceberg.md) | PyIceberg pour publier les prévisions |
+| [0014](docs/adr/0014-sql-assistant.md) | SQL généré contrôlé sur son arbre syntaxique, puis exécuté en lecture seule |
+| [0015](docs/adr/0015-aws.md) | S3, Glue, EMR Serverless et Athena pour passer sur AWS |
 
 ```
 infra/           docker-compose, configs Trino, Spark, Airflow, Superset
+infra/aws/       la même architecture sur AWS, en Terraform
+ml/              prévision de la demande, publication en Iceberg
+assistant/       question en français vers SQL contrôlé
 ingestion/       téléchargement TLC vers bronze
 spark_jobs/      bronze vers silver, maintenance Iceberg
 quality/         contrôles générés depuis le contrat
@@ -187,6 +236,9 @@ tests/           tests Python et dbt sur DuckDB, jeu de données synthétique
 - **Benchmarks ponctuels.** Mesurés sur une machine, un soir, avec des temps courts où quelques dixièmes de seconde pèsent lourd.
 - **4 mois, pas des centaines de millions de lignes.** Le chargement à 12 mois reste à faire.
 - **La CI tourne sur DuckDB, pas sur Trino.** Elle valide la logique des modèles, pas le dialecte Trino des macros, les propriétés Iceberg ni les performances. Sur la stack, `scripts/run_month.sh` reste le test de référence.
+- **AWS jamais déployé.** La configuration Terraform est validée, mais ni les droits ni les coûts réels n'ont été éprouvés.
+- **L'assistant n'est pas évalué.** Le garde-fou est testé, la justesse du SQL généré ne l'est pas.
+- **La prévision ne couvre que les taxis jaunes**, sans météo ni événements, et le modèle n'est pas réentraîné automatiquement.
 - **La qualité des données source n'est pas auditée.** Les lignes hors bornes sont écartées, sans rapport sur ce qui a été rejeté.
 
 ## Source
