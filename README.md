@@ -17,6 +17,8 @@ Le livrable principal est **l'architecture justifiée** autant que le code. Chaq
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![CI](https://github.com/Aminebousmah/OpenLakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/Aminebousmah/OpenLakehouse/actions/workflows/ci.yml)
 
+**Sommaire** : [L'architecture](#larchitecture) · [Ce qui est mesuré](#ce-qui-est-mesuré) · [Le dashboard](#le-dashboard) · [Tests et CI](#tests-et-ci) · [Démarrage](#démarrage) · [Décisions d'architecture](#décisions-darchitecture) · [Limites](#limites)
+
 ## L'architecture
 
 ```mermaid
